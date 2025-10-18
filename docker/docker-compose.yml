@@ -1,0 +1,13 @@
+version: '3.8'
+
+services:
+  greensync-server:
+    build: .
+    ports:
+      - "5000:5000"  # Flask HTTP
+      - "50051:50051"  # gRPC
+    environment:
+      - FLASK_ENV=development
+    volumes:
+      - ./data:/app/data  # If needed for persistent data
+    command: python app.py

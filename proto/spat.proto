@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package spat;
+
+import "google/protobuf/timestamp.proto";
+
+message Observation {
+  google.protobuf.Timestamp timestamp = 1;
+  string intersection_id = 2;
+  string phase = 3;
+  int32 remaining_time = 4;
+  string event_type = 5;
+}
+
+message Ack {
+  bool success = 1;
+  string message = 2;
+}
+
+service IngestionService {
+  rpc IngestObservation (Observation) returns (Ack);
+}
