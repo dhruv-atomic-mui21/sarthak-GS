@@ -1,166 +1,205 @@
-import { supabase } from '../lib/supabase';
-import type { AggregateState, Intersection, SPATObservation } from '../types/greensync';
-import type { RealtimeChannel } from '@supabase/supabase-js';
+import { LightState } from '../types/greensync';
+import type { AggregateState, Intersection, SPATObservation, Geo } from '../types/greensync';
+
+const BACKEND_URL = 'http://localhost:5000';
+
+// Hardcoded sample locations for known intersection_ids (Ahmedabad, Gujarat, India for MVP)
+const mockLocations: Record<string, Geo> = {
+  'ahmedabad_1': { lat: 23.0258, lon: 72.6000 }, // Near Ahmedabad Railway Station
+  'ahmedabad_2': { lat: 23.0380, lon: 72.5660 }, // Near Sardar Patel Stadium
+  'ahmedabad_3': { lat: 23.0600, lon: 72.5800 }, // Near Sabarmati Riverfront
+  // Add more as needed for expanded graph
+};
+
+const phaseToState: Record<string, LightState> = {
+  'green': LightState.GREEN,
+  'yellow': LightState.YELLOW,
+  'red': LightState.RED,
+};
 
 export class RealtimeService {
-  private channels: Map<string, RealtimeChannel> = new Map();
+  private pollingIntervals: Map<string, NodeJS.Timeout> = new Map();
 
-  subscribeToIntersections(
-    onUpdate: (intersection: Intersection) => void,
-    onError?: (error: Error) => void
-  ): () => void {
-    const channel = supabase
-      .channel('intersections_changes')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'intersections',
-        },
-        (payload) => {
-          if (payload.new) {
-            const intersection = this.mapToIntersection(payload.new);
-            onUpdate(intersection);
+  private async pollIntersections(onUpdate: (intersections: Intersection[]) => void): Promise<void> {
+    try {
+      const response = await fetch(`${BACKEND_URL}/status`);
+      if (!response.ok) throw new Error('Failed to fetch status');
+      const data = await response.json();
+      const storage: Record<string, any[]> = data.storage || {};
+      const intersections: Intersection[] = Object.keys(storage)
+        .map((id: string): Intersection | null => {
+          const events: any[] = storage[id] || [];
+          if (events.length === 0) return null;
+          const lastEvent = events[events.length - 1];
+          const location = mockLocations[id] || { lat: 0, lon: 0 }; // Fallback
+          const greenEvents = events.filter((e: any) => e.phase === 'green');
+          const cycleTimes: number[] = [];
+          for (let i = 1; i < greenEvents.length; i++) {
+            const ts1 = new Date(greenEvents[i - 1].timestamp);
+            const ts2 = new Date(greenEvents[i].timestamp);
+            cycleTimes.push((ts2.getTime() - ts1.getTime()) / 1000);
           }
-        }
-      )
-      .subscribe((status) => {
-        if (status === 'SUBSCRIPTION_ERROR' && onError) {
-          onError(new Error('Failed to subscribe to intersections'));
-        }
-      });
+          const avgCycle = cycleTimes.length > 0 ? cycleTimes.reduce((a: number, b: number) => a + b, 0) / cycleTimes.length : 60;
+          return {
+            id,
+            location,
+            avg_cycle_seconds: avgCycle,
+            last_n_cycles: cycleTimes.slice(-5),
+            last_update: new Date(),
+            current_state: phaseToState[lastEvent.phase] || LightState.UNKNOWN,
+            confidence: 0.8, // Mock
+          };
+        })
+        .filter((i): i is Intersection => i !== null);
+      onUpdate(intersections);
+    } catch (error) {
+      console.error('Polling error:', error);
+    }
+  }
 
-    this.channels.set('intersections', channel);
+  // Poll for intersections from /status
+  startPollingIntersections(
+    onUpdate: (intersections: Intersection[]) => void,
+    intervalMs: number = 5000
+  ): () => void {
+    const pollId = 'intersections';
+    // Initial poll
+    this.pollIntersections(onUpdate);
+    const interval = setInterval(() => this.pollIntersections(onUpdate), intervalMs);
+
+    this.pollingIntervals.set(pollId, interval);
 
     return () => {
-      channel.unsubscribe();
-      this.channels.delete('intersections');
+      const int = this.pollingIntervals.get(pollId);
+      if (int) clearInterval(int);
+      this.pollingIntervals.delete(pollId);
     };
   }
 
-  subscribeToAggregateStates(
+  private async pollAggregateStates(
+    intersectionId: string,
+    onUpdate: (state: AggregateState) => void
+  ): Promise<void> {
+    try {
+      const response = await fetch(`${BACKEND_URL}/status`);
+      if (!response.ok) throw new Error('Failed to fetch status');
+      const data = await response.json();
+      const events: any[] = data.storage?.[intersectionId] || [];
+      if (events.length === 0) return;
+      const lastEvent = events[events.length - 1];
+      const ts = new Date(lastEvent.timestamp);
+      const state: AggregateState = {
+        intersection_id: intersectionId,
+        aggregated_state: phaseToState[lastEvent.phase] || LightState.UNKNOWN,
+        confidence: 0.8, // Mock based on event count
+        last_update_ms: ts.getTime(),
+        corroborations: events.length,
+      };
+      onUpdate(state);
+    } catch (error) {
+      console.error('Aggregate polling error:', error);
+    }
+  }
+
+  // Poll for aggregate states for specific intersection
+  startPollingAggregateStates(
     intersectionId: string,
     onUpdate: (state: AggregateState) => void,
-    onError?: (error: Error) => void
+    intervalMs: number = 5000
   ): () => void {
-    const channelKey = `aggregate_states_${intersectionId}`;
+    const pollId = `aggregate_${intersectionId}`;
+    // Initial poll
+    this.pollAggregateStates(intersectionId, onUpdate);
+    const interval = setInterval(() => this.pollAggregateStates(intersectionId, onUpdate), intervalMs);
 
-    const channel = supabase
-      .channel(channelKey)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'aggregate_states',
-          filter: `intersection_id=eq.${intersectionId}`,
-        },
-        (payload) => {
-          if (payload.new) {
-            const state = this.mapToAggregateState(payload.new);
-            onUpdate(state);
-          }
-        }
-      )
-      .subscribe((status) => {
-        if (status === 'SUBSCRIPTION_ERROR' && onError) {
-          onError(new Error(`Failed to subscribe to aggregate states for ${intersectionId}`));
-        }
-      });
-
-    this.channels.set(channelKey, channel);
+    this.pollingIntervals.set(pollId, interval);
 
     return () => {
-      channel.unsubscribe();
-      this.channels.delete(channelKey);
+      const int = this.pollingIntervals.get(pollId);
+      if (int) clearInterval(int);
+      this.pollingIntervals.delete(pollId);
     };
   }
 
-  subscribeToObservations(
+  private async pollObservations(
     intersectionId: string,
     onNewObservation: (observation: SPATObservation) => void,
-    onError?: (error: Error) => void
-  ): () => void {
-    const channelKey = `observations_${intersectionId}`;
-
-    const channel = supabase
-      .channel(channelKey)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'observations',
-          filter: `intersection_id=eq.${intersectionId}`,
-        },
-        (payload) => {
-          if (payload.new) {
-            const observation = this.mapToSPATObservation(payload.new);
-            onNewObservation(observation);
-          }
-        }
-      )
-      .subscribe((status) => {
-        if (status === 'SUBSCRIPTION_ERROR' && onError) {
-          onError(new Error(`Failed to subscribe to observations for ${intersectionId}`));
-        }
+    lastEventCountRef: { count: number }
+  ): Promise<void> {
+    try {
+      const response = await fetch(`${BACKEND_URL}/status`);
+      if (!response.ok) throw new Error('Failed to fetch status');
+      const data = await response.json();
+      const events: any[] = data.storage?.[intersectionId] || [];
+      if (events.length <= lastEventCountRef.count) return;
+      // New events
+      const newEvents = events.slice(lastEventCountRef.count);
+      newEvents.forEach((event: any) => {
+        const ts = new Date(event.timestamp);
+        const observation: SPATObservation = {
+          msg_id: `event_${Date.now()}`,
+          node_id: 'backend',
+          intersection_id: intersectionId,
+          location: mockLocations[intersectionId] || { lat: 0, lon: 0 },
+          bearing: 0, // Mock
+          state: phaseToState[event.phase] || LightState.UNKNOWN,
+          confidence: 1.0,
+          timestamp_ms: ts.getTime(),
+          cycle_time_estimate: event.remaining_time,
+          remaining_time: event.remaining_time,
+          source: 'backend',
+        };
+        onNewObservation(observation);
       });
+      lastEventCountRef.count = events.length;
+    } catch (error) {
+      console.error('Observations polling error:', error);
+    }
+  }
 
-    this.channels.set(channelKey, channel);
+  // Poll for observations (events) for specific intersection
+  startPollingObservations(
+    intersectionId: string,
+    onNewObservation: (observation: SPATObservation) => void,
+    intervalMs: number = 5000
+  ): () => void {
+    const pollId = `observations_${intersectionId}`;
+    const lastEventCountRef = { count: 0 };
+    // Initial poll
+    this.pollObservations(intersectionId, onNewObservation, lastEventCountRef);
+    const interval = setInterval(() => this.pollObservations(intersectionId, onNewObservation, lastEventCountRef), intervalMs);
+
+    this.pollingIntervals.set(pollId, interval);
 
     return () => {
-      channel.unsubscribe();
-      this.channels.delete(channelKey);
+      const int = this.pollingIntervals.get(pollId);
+      if (int) clearInterval(int);
+      this.pollingIntervals.delete(pollId);
     };
   }
 
-  unsubscribeAll(): void {
-    this.channels.forEach((channel) => {
-      channel.unsubscribe();
-    });
-    this.channels.clear();
-  }
+  // Poll for route intersections from /status
+  startPollingRouteIntersections(
+    onUpdate: (intersections: Intersection[]) => void,
+    intervalMs: number = 5000
+  ): () => void {
+    const pollId = 'route_intersections';
+    // Initial poll
+    this.pollIntersections(onUpdate);
+    const interval = setInterval(() => this.pollIntersections(onUpdate), intervalMs);
 
-  private mapToIntersection(data: any): Intersection {
-    return {
-      id: data.id,
-      location: {
-        lat: data.lat,
-        lon: data.lon,
-      },
-      avg_cycle_seconds: data.avg_cycle_seconds,
-      last_n_cycles: data.last_n_cycles || [],
-      last_update: new Date(data.last_update),
+    this.pollingIntervals.set(pollId, interval);
+
+    return () => {
+      const int = this.pollingIntervals.get(pollId);
+      if (int) clearInterval(int);
+      this.pollingIntervals.delete(pollId);
     };
   }
 
-  private mapToAggregateState(data: any): AggregateState {
-    return {
-      intersection_id: data.intersection_id,
-      aggregated_state: data.aggregated_state,
-      confidence: data.confidence,
-      last_update_ms: data.window_end_ms,
-      corroborations: data.corroborations,
-    };
-  }
-
-  private mapToSPATObservation(data: any): SPATObservation {
-    return {
-      msg_id: data.msg_id,
-      node_id: data.node_id,
-      intersection_id: data.intersection_id,
-      location: {
-        lat: data.lat,
-        lon: data.lon,
-      },
-      bearing: data.bearing,
-      state: data.state,
-      confidence: data.confidence,
-      timestamp_ms: data.timestamp_ms,
-      cycle_time_estimate: data.cycle_time_estimate,
-      source: data.source,
-    };
+  stopAllPolling(): void {
+    this.pollingIntervals.forEach((interval) => clearInterval(interval));
+    this.pollingIntervals.clear();
   }
 }
 

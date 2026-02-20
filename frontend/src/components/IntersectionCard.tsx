@@ -77,7 +77,7 @@ export const IntersectionCard: React.FC<IntersectionCardProps> = ({ intersection
   };
 
   const getRecommendedSpeed = (): number | null => {
-    if (!prediction || !countdown) return null;
+    if (!prediction || !countdown || prediction.confidence < 0.7) return null;
     const distanceMeters = 100;
     const timeSeconds = countdown;
     const speedMps = distanceMeters / timeSeconds;

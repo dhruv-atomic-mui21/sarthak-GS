@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { MapPin, Navigation, Zap } from 'lucide-react';
 import { useGreenSync } from '../context/GreenSyncContext';
@@ -76,9 +76,9 @@ const MapController: React.FC<{ center?: [number, number] }> = ({ center }) => {
 };
 
 export const MapView: React.FC = () => {
-  const { currentLocation, nearbyIntersections, selectIntersection, selectedIntersection } =
+  const { currentLocation, nearbyIntersections, routeIntersections, selectIntersection, selectedIntersection } =
     useGreenSync();
-  const [mapCenter, setMapCenter] = useState<[number, number]>([28.6139, 77.2090]); // Default to Delhi
+  const [mapCenter, setMapCenter] = useState<[number, number]>([23.0225, 72.5714]); // Default to Ahmedabad
 
   useEffect(() => {
     if (currentLocation) {
@@ -195,6 +195,91 @@ export const MapView: React.FC = () => {
                           {intersection.confidence !== undefined &&
                             ` (${Math.round(intersection.confidence * 100)}%)`}
                         </span>
+                      </div>
+                    )}
+                    {/* Live Timer Overlay */}
+                    {intersection.current_state !== undefined && (
+                      <div className="text-center bg-blue-50 rounded p-2 mt-2">
+                        <div className="text-xs text-slate-600">Live Timer</div>
+                        <div className="text-lg font-bold text-blue-600">
+                          {intersection.current_state === LightState.GREEN ? 'GO' : 'STOP'}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </Popup>
+            </Marker>
+          );
+        })}
+
+        {/* Route Line */}
+        {routeIntersections.length > 1 && (
+          <Polyline
+            positions={routeIntersections.map((i) => [i.location.lat, i.location.lon])}
+            pathOptions={{ color: 'blue', weight: 4, opacity: 0.7 }}
+          />
+        )}
+
+        {/* Route Intersections */}
+        {routeIntersections.map((intersection, index) => {
+          const isSelected = selectedIntersection?.id === intersection.id;
+          const icon = createCustomIcon(intersection.current_state, isSelected);
+
+          return (
+            <Marker
+              key={`route-${intersection.id}`}
+              position={[intersection.location.lat, intersection.location.lon]}
+              icon={icon}
+              eventHandlers={{
+                click: () => selectIntersection(intersection),
+              }}
+            >
+              <Popup>
+                <div className="min-w-[200px]">
+                  <h3 className="font-bold text-slate-800 mb-2">
+                    Route Intersection {index + 1} - {intersection.id.slice(0, 8)}
+                  </h3>
+                  <div className="space-y-2 text-sm">
+                    <div className="flex items-center space-x-2">
+                      <MapPin className="w-4 h-4 text-slate-500" />
+                      <span>
+                        {intersection.location.lat.toFixed(4)}, {intersection.location.lon.toFixed(4)}
+                      </span>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <Zap className="w-4 h-4 text-slate-500" />
+                      <span>Avg Cycle: {Math.round(intersection.avg_cycle_seconds)}s</span>
+                    </div>
+                    {intersection.current_state !== undefined && (
+                      <div className="flex items-center space-x-2">
+                        <div
+                          className={`w-3 h-3 rounded-full ${
+                            intersection.current_state === LightState.RED
+                              ? 'bg-red-500'
+                              : intersection.current_state === LightState.YELLOW
+                              ? 'bg-yellow-500'
+                              : 'bg-green-500'
+                          }`}
+                        />
+                        <span>
+                          {intersection.current_state === LightState.RED
+                            ? 'Red'
+                            : intersection.current_state === LightState.YELLOW
+                            ? 'Yellow'
+                            : 'Green'}
+                          {intersection.confidence !== undefined &&
+                            ` (${Math.round(intersection.confidence * 100)}%)`}
+                        </span>
+                      </div>
+                    )}
+                    {/* Live Timer Overlay */}
+                    {intersection.current_state !== undefined && (
+                      <div className="text-center bg-blue-50 rounded p-2 mt-2">
+                        <div className="text-xs text-slate-600">Live Timer</div>
+                        <div className="text-lg font-bold text-blue-600">
+                          {intersection.current_state === LightState.GREEN ? 'GO' : 'STOP'}
+                        </div>
                       </div>
                     )}
                   </div>

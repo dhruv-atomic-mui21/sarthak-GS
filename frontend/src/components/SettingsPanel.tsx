@@ -3,11 +3,13 @@ import { Settings, Bell, MapPin, Wifi, Save } from 'lucide-react';
 import { useGreenSync } from '../context/GreenSyncContext';
 
 export const SettingsPanel: React.FC = () => {
-  const { isTracking, startTracking, stopTracking } = useGreenSync();
+  const { isTracking, startTracking, stopTracking, setDestination } = useGreenSync();
   const [notifications, setNotifications] = useState(true);
   const [highAccuracy, setHighAccuracy] = useState(true);
   const [autoSubmit, setAutoSubmit] = useState(false);
   const [p2pEnabled, setP2pEnabled] = useState(true);
+  const [destLat, setDestLat] = useState('');
+  const [destLon, setDestLon] = useState('');
 
   const handleTrackingToggle = async () => {
     if (isTracking) {
@@ -52,6 +54,58 @@ export const SettingsPanel: React.FC = () => {
                 isTracking ? 'translate-x-6' : 'translate-x-1'
               }`}
             />
+          </button>
+        </div>
+
+        <div className="py-3 border-b border-slate-200">
+          <div className="flex items-center space-x-3 mb-3">
+            <MapPin className="w-5 h-5 text-slate-600" />
+            <div>
+              <div className="font-medium text-slate-700">Set Destination</div>
+              <div className="text-xs text-slate-500">Enter coordinates for route planning</div>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Latitude</label>
+              <input
+                type="number"
+                step="0.0001"
+                placeholder="23.0225"
+                value={destLat}
+                onChange={(e) => setDestLat(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Longitude</label>
+              <input
+                type="number"
+                step="0.0001"
+                placeholder="77.2090"
+                value={destLon}
+                onChange={(e) => setDestLon(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+            </div>
+          </div>
+          <button
+            onClick={async () => {
+              if (destLat && destLon) {
+                try {
+                  await setDestination({ lat: parseFloat(destLat), lon: parseFloat(destLon) });
+                  alert('Destination set successfully!');
+                } catch (error) {
+                  console.error('Failed to set destination:', error);
+                  alert('Failed to set destination. Please try again.');
+                }
+              } else {
+                alert('Please enter both latitude and longitude.');
+              }
+            }}
+            className="mt-3 w-full bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium"
+          >
+            Set Destination
           </button>
         </div>
 

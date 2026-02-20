@@ -20,7 +20,8 @@ export interface SPATObservation {
   confidence: number;
   timestamp_ms: number;
   cycle_time_estimate?: number;
-  source: 'camera' | 'sensor' | 'simulator' | 'manual';
+  remaining_time?: number;
+  source: 'camera' | 'sensor' | 'simulator' | 'manual' | 'backend';
 }
 
 export interface Heartbeat {
@@ -80,5 +81,5 @@ export interface NetworkMetrics {
   observations_received: number;
   predictions_fetched: number;
   average_latency_ms: number;
-  websocket_status: 'connected' | 'disconnected' | 'connecting';
+  websocket_status: 'connected' | 'disconnected' | 'connecting' | 'http';
 }
